@@ -1,0 +1,44 @@
+name: CI
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        linkage: [dynamic, static]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install libraries and QR decoder
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgd-dev libqrencode-dev zbar-tools
+      - name: Build with Nginx 1.31.11
+        env:
+          LINKAGE: ${{ matrix.linkage }}
+        run: |
+          curl -fsSL --retry 3 https://nginx.org/download/nginx-1.31.11.tar.gz -o nginx.tar.gz
+          echo '70a9423c0adb82c6092ce2aed7b724c0fb5a50ca15749b1be36f5d76eb19915e  nginx.tar.gz' | sha256sum --check
+          tar -xzf nginx.tar.gz
+          cd nginx-1.31.11
+          flag=--add-module
+          if [[ $LINKAGE == dynamic ]]; then flag=--add-dynamic-module; fi
+          ./configure --with-compat --without-http_rewrite_module --without-http_gzip_module "$flag=$GITHUB_WORKSPACE/src"
+          make -j2
+      - name: Check PNG responses using a local Unix socket
+        run: |
+          objs=$PWD/nginx-1.31.11/objs
+          args=("$objs/nginx")
+          if [[ "${{ matrix.linkage }}" == dynamic ]]; then
+            args+=("$objs/ngx_http_qrcode_module.so")
+          fi
+          bash tests/check.sh "${args[@]}"
